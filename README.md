@@ -1,2 +1,25 @@
-# proxy-waf-assessment-notes
-field notes on assessing forward proxies and waf deployments including bypass testing and policy quality review
+# Proxy and WAF Assessment Notes
+
+These are field notes on the two traffic intermediaries enterprises buy hardest: forward proxies controlling egress and WAFs guarding ingress. Both are purchased as silver bullets and both fail quietly, because their failure modes are absence of control rather than presence of error. The assessment measures what actually gets through and whether the deployed policy resembles the architecture diagram; bypassing for its own sake is not the deliverable.
+
+## Forward proxy: the egress reality
+
+The forward proxy review starts with policy, not bypass. Enumerate what egress the proxy permits and to whom: authentication posture (proxy credentials in scripts and service accounts are a credential-hygiene finding of their own), category policies, and the exceptions list - the proxy's exception table is where a decade of "just let this one vendor through" requests lives, and I have found direct-allow rules for whole IP ranges that no one could explain. Then map the blind spots, because the proxy only controls what transits it: non-standard ports (egress on 8443, 2222, 5222 and friends often bypasses policy), IPv6 egress where the proxy is v4-only in practice, DoH and DoQ from endpoints (which tunnels DNS past the proxy and every control that depends on it), and direct routing - endpoints with a route to the internet that skips the proxy entirely, which I verify with a probe from a designated endpoint. Every blind spot is a C2 channel definition, and the report should say exactly that: an attacker's implant will use the first blind spot it finds, and these are the candidates, ranked.
+
+PAC file review is its own small art: PAC logic errors (isInnet vs dnsDomainIs mistakes, fallback rules that DIRECT everything on proxy failure) create fail-open egress, and a PAC served over HTTP is an injection primitive that flips egress control for any user on a hostile network segment. TLS interception posture completes the picture: what is intercepted, what is exempted (banking and health exemptions are common and are also exfiltration exemptions), and whether the interception's root CA private key handling would survive an audit.
+
+## WAF: policy quality before bypass cleverness
+
+WAF assessment starts with three questions that decide the device's real value: what mode is it in (detect versus block - a WAF in detect mode for two years is an alert source, not a control), what rule version is deployed (compare against upstream ModSecurity CRS releases or vendor signature currency; a frozen 2019 rule set misses everything modern), and what per-application exceptions exist, because every exception is a deliberate hole and the exceptions list is where bypass work should focus. The exception review usually finds exceptions written as regular expressions by someone who no longer works there, and at least one that disables the SQLi family for an entire URL prefix.
+
+Bypass testing happens against the client's own staging application, with the same rule set as production, and with rate discipline: encoding tricks (double URL-encoding, unicode normalization differences), method confusion and verb tampering, header-based bypasses where the WAF and the backend disagree on parsing (the smuggling family lives at exactly this boundary), and version-specific parser differentials. The finding is not "bypass achieved" in the abstract - it is "this rule set fails against this payload class, and here is the concrete request that reaches the staging backend", demonstrated once, with the SOC notified. Volume matters as much as technique: keep it low enough that the SOC sees your technique in their logs without seeing a flood, because watching your own traffic in their detections is part of the deliverable, and their response (or absence of one) is a finding for the detection section.
+
+## Logging and the detection question
+
+Both devices produce logs, and the assessment asks whether anyone can use them: does the SOC ingest proxy and WAF events, do the detections map to the adversary techniques (ATT&CK T1071 for the egress channel, T1190 for the ingress), and - the test that always lands - whether a controlled event you generate on purpose shows up in their dashboard during the engagement. I have watched a WAF's block-mode events go to a syslog destination that a firewall rule silently dropped eight months earlier; the device worked perfectly and the program it fed did not exist.
+
+## What the report should argue
+
+The strongest WAF/proxy reports reframe the devices as policy enforcement points with explicit policy documents: egress policy as a reviewed, versioned document; WAF exceptions as ticketed, expiring changes; rule currency as a standing check. The devices fail when policy lives in the device config and nowhere else, and the remediation section should say so in those terms rather than listing evasion payloads nobody will re-test.
+
+Scope and authorization. Proxy and WAF testing runs against designated staging applications and controlled test endpoints, never production traffic paths, with egress probes only from client-provided test hosts; all active testing is coordinated with the SOC so intentional detections are attributable, and no testing attempts to disrupt production enforcement.
