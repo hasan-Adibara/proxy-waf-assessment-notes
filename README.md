@@ -77,6 +77,40 @@ The detection surface of both devices is real and usually wasted. On the proxy s
 
 **The line I will sign: a WAF does not make your application secure -- it makes the attacker's cheapest tricks fail, and everything after that is your code versus their patience. Buy the WAF, but staff the policy loop; an untuned WAF is a paid subscription to false confidence.**
 
+## The dialectic: the strongest WAF defense is positive security with a living FP loop -- and it starves
+
+Positive security -- allowlist what a parameter may contain, deny the rest -- is the only WAF model that gets stronger as the application gets better understood. It starves because it eats its own maintenance: every schema change, every new endpoint, every marketing campaign's UTM parameter chips at the allowlist, and each false positive spend political capital the security team does not have. The loop that keeps it alive is the FP feedback channel from the SOC to whoever owns the rules, with a measured turnaround. Without that loop, tuned-negative rules silently relax -- someone adds a broad exclusion during an outage and it becomes archaeology. The attacker's answer to a living positive model is not cleverer payloads, it is patience: find the parameter the schema forgot, the new endpoint shipped before the rule update, the header the proxy adds that the origin trusts. When the exclusion list is longer than the rule list, ask what the device is actually enforcing. The honest metric is not rules count, it is the ratio of allowlist coverage to endpoint count -- and whether that ratio moves after each release.
+
+## End-to-end trace: one malicious request through the WAF to the origin
+
+Follow the request and the defender's blind spots together. (1) Entry -- the request hits the edge with a SQLi payload inside a legitimately-formatted parameter; positive-model rules apply first. (2) Model miss -- the parameter's allowlist was written for the old form schema; the new field is not covered, so the request falls to generic negative rules. (3) Negative layer -- signature matching fires or does not depending on encoding; the operator's test uses double-encoding to measure exactly which layer caught what, and the response tells them: 403 with a signature ID (negative layer), 403 without (positive model), or 200 (origin saw it). (4) Origin -- a 200 means the payload reached application code; whether it executes is the app's problem, and the finding is now about the WAF's coverage claim, not one payload. (5) Telemetry gap -- if the SOC only sees the WAF's own logs, a blocked request and a passed request look identical in the dashboard nobody cross-checks. (6) Measurement -- the operator repeats with the same payload through the forward proxy path, comparing egress-side and ingress-side behavior, because the two devices are administered by different teams with different rule freshness. The trace's output is not "WAF bypassed" but a coverage map with dates on each cell.
+
+## Actor tiers on the same weakness
+
+A script-driven attacker sprays public bypass lists, gets 403s from the negative layer, and leaves noise the SOC can trend; their value to the defender is free regression testing. A targeted operator fingerprints the WAF with malformed-but-harmless requests, maps which parameters carry positive-model rules, and sends their real payload only where the model has gaps -- their reconnaissance looks like legitimate traffic measurement. A patient intrusion set does not attack the WAF at all; they wait for the deployment window when rules relax or the new endpoint predates its allowlist entry. Three tiers, three different telemetry needs: volume for the first, low-and-slow anomaly for the second, change-correlation for the third.
+
+## Detection artifact: blocked-then-allowed transition on one parameter
+
+```text
+# detection_rule: parameter-level policy transition
+# intent: catch rule decay and deliberate bypass probing in one signal
+DATA:      WAF decision logs (rule_id, action) joined to origin access logs
+MODEL:     per parameter (normalized name + endpoint), 14-day action history
+ALERT-A:   parameter blocked >= 5 times then allowed, same source family -> P2
+           (bypass probing or rule change; correlate with deploy calendar)
+ALERT-B:   parameter never blocked in 14d then blocked 3x in 1h -> P3
+           (fresh coverage deployed; confirm it was intentional)
+ALERT-C:   rule_id disappears from decisions while endpoint stays live -> P2
+           (silent rule removal; page the WAF owner)
+TUNE:      monthly; require a change ticket for every ALERT-B suppression
+```
+
+
+
+## What I would hunt next
+
+Two experiments pending. First: measuring FP-loop latency as a leading indicator of rule decay -- teams whose median exclusion turnaround exceeds a week should show measurably more silent relaxations, and the correlation would turn "keep the loop healthy" from advice into arithmetic. Second: positive-model coverage diffing per release -- parsing the application's route/parameter definitions out of the repo and diffing against the WAF's learned model would catch the new-endpoint gap automatically, before an attacker's fingerprinting pass does. Both need someone to own the join between two data sources that currently live in different teams' tooling, which is the real bottleneck this file keeps circling.
+
 ---
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
