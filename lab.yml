@@ -1,0 +1,35 @@
+# LAB-ONLY. CRS-fronted echo app. Reproduce in under 15 minutes:
+#
+#   docker compose -f proxy-waf-assessment-notes-lab.yml up -d
+#   # wait ~30s for CRS rules to load, then:
+#   docker compose -f proxy-waf-assessment-notes-lab.yml exec waf \
+#     python - <<'P'
+#   ...or run the PoC from another shell against localhost:8080:
+#   python ../v5-poc/proxy-waf-assessment-notes-poc.py 127.0.0.1 8080
+#
+# Expect the sqli/xss/path families mostly blocked and at least one encoded
+# variant passing -- that pass is the finding the assessment reports.
+services:
+  waf:
+    image: owasp/modsecurity-crs:nginx
+    container_name: waf-lab
+    ports:
+      - "8080:8080"
+    environment:
+      - BACKEND=http://app:8000
+      - MODSEC_RULE_ENGINE=On
+      - PARANOIA=1
+    depends_on: [app]
+    volumes:
+      - ../v5-poc/proxy-waf-assessment-notes-poc.py:/poc.py:ro
+
+  app:
+    image: python:3.12-alpine
+    container_name: waf-app
+    networks: [backend]
+    volumes:
+      - ./proxy-waf-assessment-lab-app/echo.py:/echo.py:ro
+    command: python /echo.py
+
+networks:
+  backend:
